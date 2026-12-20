@@ -59,9 +59,16 @@ Two deliberate consequences, both documented in the source:
 
 Extraction is otherwise conservative: `about`, `property`, `rel`,
 `rev`, `typeof`, `datatype`, `content`, `resource`, `href`, `src`,
-`datetime`, `vocab`, `prefix`, `xmlns:`, `lang`, and `inlist` are
-read, with the literal-value precedence RDFa specifies (`content=`,
-then `datetime=`, then text — and for form controls, their `value=`).
+`datetime`, `vocab`, `prefix`, `xmlns:`, and `lang` are read, with the
+literal-value precedence RDFa specifies (`content=`, then `datetime=`,
+then text — and for form controls, their `value=`).
+
+Not implemented, and deliberately out of scope for this milestone:
+`inlist` (ordered collections), `rel=`/`rev=` without an object (the
+incomplete-triple chaining RDFa uses for lists), and `@vocab`-scoped
+term lookup. The walker reads the subset the author's markup uses, not
+all of RDFa 1.1; see `TODO.org` for the escape hatch if full
+conformance is ever needed.
 
 ## Custom elements
 
