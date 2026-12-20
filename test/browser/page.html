@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>rdfa-utils document fixture</title>
+</head>
+<body>
+<!--
+    A whole-document fixture in the *shape* of the enhanced-forms
+    README example: the same resources and predicates, authored as
+    valid RDFa with working subject and predicate markup, so the
+    pinned statements are attainable. It is not the README's defective
+    markup; that probe lives in js-enhanced-forms.
+-->
+<div id="doc-fixture">
+  <div about="#dwell-time" typeof="tfo:Partial"
+       prefix="tfo: http://vocab.methodandstructure.com/transformation#"
+       vocab="http://vocab.methodandstructure.com/transformation#">
+    <p>The state will remain on between
+      <span property="#sbbn-lo" datatype="xsd:integer">10</span> and
+      <span property="#sbbn-hi" datatype="xsd:integer">20</span>
+      weeks.</p>
+    <span property="#bn-alpha" datatype="xsd:decimal">1.0</span>
+    <span property="#bn-beta" datatype="xsd:decimal">1.0</span>
+  </div>
+</div>
+
+<!--
+    The subtree case: the same statements live in a nested element, so
+    pointing extract() at it must yield them from that element alone,
+    with nothing from the surrounding document.
+-->
+<section id="subtree-fixture">
+  <h1>Unrelated heading</h1>
+  <div id="subtree-root" about="#other-thing"
+       prefix="xsd: http://www.w3.org/2001/XMLSchema#">
+    <span property="#marker" datatype="xsd:integer">7</span>
+  </div>
+  <p property="#outside">this must not be extracted</p>
+</section>
+
+<script type="module" src="/test/browser/rdfa-fixture.js"></script>
+</body>
+</html>
