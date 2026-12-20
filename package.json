@@ -1,0 +1,53 @@
+{
+    "name": "@methodandstructure/rdfa-utils",
+    "version": "0.0.1",
+    "description": "RDFa extraction and custom-element support for RDF-annotated documents",
+    "keywords": [
+        "rdf",
+        "rdfa",
+        "rdfa-utils"
+    ],
+    "homepage": "https://github.com/doriantaylor/js-rdfa-utils#readme",
+    "bugs": {
+        "url": "https://github.com/doriantaylor/js-rdfa-utils/issues"
+    },
+    "repository": {
+        "type": "git",
+        "url": "git://github.com/doriantaylor/js-rdfa-utils.git"
+    },
+    "publishConfig": {
+        "access": "public"
+    },
+    "license": "Apache-2.0",
+    "author": "Dorian Taylor",
+    "type": "module",
+    "main": "dist/rdfa-utils.js",
+    "exports": {
+        ".": "./dist/rdfa-utils.js"
+    },
+    "files": [
+        "dist/",
+        "src/"
+    ],
+    "scripts": {
+        "serve": "serve -l 3722 .",
+        "build": "esbuild src/index.js --bundle --format=esm --outfile=dist/rdfa-utils.js",
+        "build:minify": "esbuild src/index.js --bundle --format=esm --minify --outfile=dist/rdfa-utils.min.js",
+        "test:unit": "node --test test/rdfa-utils.test.js",
+        "test": "pnpm build && playwright test && pnpm test:unit",
+        "build:docs": "jsdoc -c jsdoc.json",
+        "lint": "eslint src test",
+        "check": "pnpm lint && pnpm test"
+    },
+    "dependencies": {
+        "rdflib": "^2.4.2"
+    },
+    "devDependencies": {
+        "@playwright/test": "~1.64.1",
+        "esbuild": "^0.28.2",
+        "eslint": "^10.17.0",
+        "jsdoc": "^4.0.5",
+        "playwright": "~1.64.1",
+        "serve": "^14.2.6"
+    }
+}

@@ -1,0 +1,12 @@
+{
+  "source": {
+    "include": ["src"],
+    "includePattern": ".+\\.js$"
+  },
+  "opts": {
+    "destination": "docs",
+    "readme": "README.md",
+    "recurse": false
+  },
+  "plugins": ["plugins/markdown"]
+}

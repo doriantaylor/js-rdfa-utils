@@ -1,0 +1,11 @@
+node_modules/
+test-results/
+playwright-report/
+dist/
+docs/
+
+# editor artifacts — standing policy (house-style README.md)
+.#*
+\#*#
+*~
+*.swp
