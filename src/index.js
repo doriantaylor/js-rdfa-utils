@@ -14,4 +14,4 @@ export { subjectOf, assertionAttribute, hasProperty } from './subject.js';
 
 export { RDfaElement } from './element.js';
 
-export { InvalidRootError, MissingSubjectError } from './errors.js';
+export { InvalidRootError, UnresolvedTermError } from './errors.js';

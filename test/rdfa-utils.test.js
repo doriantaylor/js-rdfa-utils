@@ -73,6 +73,11 @@ test('deriveDateTimeType infers the XSD datatype from a lexical form', async () 
     // Not a date, and a near-miss that must not be accepted as one.
     assert.equal(deriveDateTimeType('10'), null);
     assert.equal(deriveDateTimeType('2026-12-20 and more'), null);
+
+    // The duration pattern has every group optional and so matches
+    // the empty string; unguarded, `content=""` became
+    // '""^^xsd:duration'.
+    assert.equal(deriveDateTimeType(''), null);
 });
 
 test('baseOf prefers an explicit base over the root', async () => {
