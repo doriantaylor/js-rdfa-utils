@@ -2,7 +2,9 @@
  * Error types for rdfa-utils.
  *
  * House style: fail loudly and early, with a distinct class per
- * failure mode rather than a bare `Error` or a string throw.
+ * failure mode rather than a bare `Error` or a string throw. Both are
+ * exported so a caller can tell "you pointed me at the wrong thing"
+ * from "the markup could not be resolved".
  */
 
 /**
@@ -25,20 +27,25 @@ export class InvalidRootError extends TypeError {
 }
 
 /**
- * Thrown when a property-bearing element has no resolvable subject and
- * the caller required one.
+ * Thrown when markup could not be resolved to an absolute URI.
+ *
+ * Silence is the wrong answer here: a dropped triple looks like an
+ * absent assertion, so a typo in a prefix or a stray fragment goes
+ * unnoticed until the data is missing downstream.
  */
-export class MissingSubjectError extends Error {
+export class UnresolvedTermError extends TypeError {
     /**
-     * @param {Element} element - The element with no subject.
+     * @param {string} value - The term as written.
+     * @param {string} kind - What role the term plays, for the message.
      */
-    constructor (element) {
+    constructor (value, kind) {
         super(
-            'No RDFa subject could be resolved for <' +
-            (element && element.localName) + '>'
+            'Unable to resolve ' + kind + ' "' + value + '" to an ' +
+            'absolute URI; declare the prefix or use an absolute URI'
         );
 
-        this.name = 'MissingSubjectError';
-        this.element = element;
+        this.name = 'UnresolvedTermError';
+        this.value = value;
+        this.kind = kind;
     }
 }

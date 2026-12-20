@@ -118,7 +118,7 @@ test('extraction rejects a non-DOM root loudly', async ({ page }) => {
     });
 
     expect(failure).not.toBeNull();
-    expect(failure.name).toBe('TypeError');
+    expect(failure.name).toBe('InvalidRootError');
     expect(failure.message).toContain('Document or Element');
 });
 

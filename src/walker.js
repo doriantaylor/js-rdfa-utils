@@ -19,6 +19,7 @@
  */
 
 import { Literal, RDFaProcessor, graph } from 'rdflib';
+import { InvalidRootError, UnresolvedTermError } from './errors.js';
 
 /**
  * The RDFa 1.1 initial context's commonly used prefixes.
@@ -42,8 +43,48 @@ export const INITIAL_PREFIXES = Object.freeze({
 const XSD = INITIAL_PREFIXES.xsd;
 const RDF_TYPE = INITIAL_PREFIXES.rdf + 'type';
 
+/**
+ * URL schemes that address resources without being CURIEs.
+ *
+ * `urn:uuid:…` is a resource, not a CURIE with the prefix `urn`.
+ */
+const NON_CURIE_SCHEMES = new Set([
+    'urn', 'mailto', 'tel', 'data', 'javascript', 'file', 'about'
+]);
+
 const ELEMENT_NODE = 1;
 const DOCUMENT_NODE = 9;
+
+/**
+ * Reject a term that is not actually absolute.
+ *
+ * rdflib's absolute-IRI test is `/[\w_-]+:\S+/`, which accepts `foo:bar`
+ * for any undeclared prefix — so an unresolvable CURIE arrives as a
+ * string that a store will happily hold but nothing can dereference.
+ * A real scheme is followed by `//`, or is one of the well-known
+ * opaque schemes; anything else is a CURIE whose prefix failed to
+ * resolve.
+ *
+ * @param {string} uri - The candidate URI.
+ * @param {string} original - The term as written, for the message.
+ * @param {string} kind - What role the term plays.
+ * @returns {string} The URI, when it is absolute.
+ * @throws {UnresolvedTermError} When it is not.
+ */
+const assertAbsolute = function (uri, original, kind) {
+    if (!uri) throw new UnresolvedTermError(original, kind);
+
+    const colon = uri.indexOf(':');
+    const scheme = colon < 0 ? '' : uri.substring(0, colon).toLowerCase();
+
+    if (colon > 0 && (uri.startsWith(scheme + '://') ||
+        NON_CURIE_SCHEMES.has(scheme))) {
+
+        return uri;
+    }
+
+    throw new UnresolvedTermError(original, kind);
+};
 
 /**
  * Datatypes RDFa infers from a bare lexical form, used for `datetime=`
@@ -101,10 +142,16 @@ export const baseOf = function (root, override) {
  * Derive the datatype of a bare literal from its lexical form, as
  * RDFa 1.1 does for `datetime=` and for HTML `<time>`.
  *
+ * An empty value is never a date: the duration pattern has every
+ * group optional and would otherwise match the empty string, turning
+ * `content=""` into a `xsd:duration`-typed literal.
+ *
  * @param {string} value - The lexical form.
  * @returns {?string} The implied datatype URI, or null.
  */
 export const deriveDateTimeType = function (value) {
+    if (!value) return null;
+
     for (const candidate of DATE_TIME_TYPES) {
         const match = candidate.pattern.exec(value);
 
@@ -149,7 +196,6 @@ const isEmptyAttr = function (element, name) {
  *
  * @typedef {object} Context
  * @property {?string} subject - The current subject URI.
- * @property {?string} object - The current object resource URI.
  * @property {object} prefixes - The active prefix map.
  * @property {?string} language - The active language tag.
  * @property {?string} vocab - The active default vocabulary.
@@ -167,12 +213,7 @@ export class Extractor {
      *   rdflib graph is used when omitted.
      */
     constructor (root, options = {}) {
-        if (!isRoot(root)) {
-            throw new TypeError(
-                'extract() needs a Document or Element, got ' +
-                (root === null ? 'null' : typeof root)
-            );
-        }
+        if (!isRoot(root)) throw new InvalidRootError(root);
 
         this.root = root;
         this.base = baseOf(root, options.base);
@@ -181,6 +222,37 @@ export class Extractor {
         // The processor is used purely as a bag of resolution
         // helpers; its own tree walk is never invoked.
         this.processor = new RDFaProcessor(this.store, { base: this.base });
+    }
+
+    /**
+     * Resolve a type or datatype reference, refusing an undeclared
+     * prefix.
+     *
+     * `parseTermOrCURIEOrAbsURI` returns `null` for an unresolvable
+     * term, but it also treats anything matching `/[\w_-]+:\S+/` as an
+     * absolute IRI — so `foo:bar` with no `foo:` declared comes back
+     * as the string `foo:bar`, and lands in the store as a
+     * non-dereferenceable relative URI. Rejecting a bare CURIE whose
+     * prefix is undeclared and whose scheme is not a real one is what
+     * makes the failure loud instead of silent.
+     *
+     * @param {string} value - The attribute value.
+     * @param {Context} ctx - The active context.
+     * @param {string} kind - What role the term plays, for the message.
+     * @returns {?string} An absolute URI, or null when the term is
+     *   legitimately absent.
+     * @throws {UnresolvedTermError} When the term cannot be resolved.
+     */
+    strictTerm (value, ctx, kind) {
+        if (!value) return null;
+
+        const uri = this.processor.parseTermOrCURIEOrAbsURI(
+            value, ctx.vocab, {}, ctx.prefixes, this.base
+        );
+
+        if (!uri) throw new UnresolvedTermError(value, kind);
+
+        return assertAbsolute(uri, value, kind);
     }
 
     /**
@@ -201,9 +273,16 @@ export class Extractor {
             return this.processor.resolveAndNormalize(this.base, value);
         }
 
-        return this.processor.parseTermOrCURIEOrURI(
+        const uri = this.processor.parseTermOrCURIEOrURI(
             value, ctx.vocab, {}, ctx.prefixes, this.base
         );
+
+        // A blank node is never a valid predicate. rdflib's own
+        // walker guards this; the helper it exposes does not, and
+        // `_:b` would otherwise land in the store as a predicate.
+        if (uri && uri.indexOf('_:') === 0) return null;
+
+        return uri;
     }
 
     /**
@@ -228,9 +307,7 @@ export class Extractor {
      * @returns {?string} An absolute type URI, or null.
      */
     resolveType (value, ctx) {
-        return this.processor.parseTermOrCURIEOrAbsURI(
-            value, ctx.vocab, {}, ctx.prefixes, this.base
-        );
+        return this.strictTerm(value, ctx, 'type');
     }
 
     /**
@@ -274,8 +351,7 @@ export class Extractor {
                 attr(element, 'vocab');
         }
 
-        return { subject: ctx.subject, object: ctx.object,
-            prefixes, language, vocab };
+        return { subject: ctx.subject, prefixes, language, vocab };
     }
 
     /**
@@ -361,16 +437,9 @@ export class Extractor {
         }
 
         if (datatypeAttr !== null) {
-            const datatype = this.processor.parseTermOrCURIEOrAbsURI(
-                datatypeAttr.trim(), ctx.vocab, {}, ctx.prefixes, this.base
+            const datatype = this.strictTerm(
+                datatypeAttr.trim(), ctx, 'datatype'
             );
-
-            if (!datatype) {
-                throw new TypeError(
-                    'Unable to resolve datatype "' + datatypeAttr.trim() +
-                    '" on <' + element.localName + '>'
-                );
-            }
 
             return new Literal(value, '', this.store.sym(datatype));
         }
@@ -399,19 +468,29 @@ export class Extractor {
             return about === '' ? this.base : this.resolveResource(about, ctx);
         }
 
-        const resource = attr(element, 'resource');
+        // `resource=`/`href=`/`src=` can name either the element's own
+        // subject (the tag-minimized `<div resource="#r">` form) or
+        // the *object* of its `property=` triple. When the element
+        // asserts a property with a resource object, the object wins
+        // and the subject stays inherited — otherwise
+        // `<span about="#s" property="#p" resource="#o">` would
+        // describe `#o` rather than `#s`.
+        const objectIsResource = this.propertyObjectIsResource(element);
 
-        if (resource !== null) return this.resolveResource(resource, ctx);
+        if (!objectIsResource) {
+            for (const name of ['resource', 'href', 'src']) {
+                const value = attr(element, name);
 
-        const href = attr(element, 'href');
+                if (value !== null) return this.resolveResource(value, ctx);
+            }
+        }
 
-        if (href !== null) return this.resolveResource(href, ctx);
-
-        const src = attr(element, 'src');
-
-        if (src !== null) return this.resolveResource(src, ctx);
-
-        return ctx.subject;
+        // Nothing local establishes a subject, so it is whatever the
+        // ancestry did. At the tree root that is the document itself,
+        // which is what RDFa 1.1 says: without this, an unwrapped
+        // `property=` — the shape every form control in the README
+        // uses — would resolve to no subject and be dropped silently.
+        return ctx.subject ?? this.base;
     }
 
     /**
@@ -482,13 +561,14 @@ export class Extractor {
 
         if (property !== null) {
             const target = typed || subject;
+            const objectIsResource = this.propertyObjectIsResource(element);
 
             for (const predicate of property.split(/\s+/)) {
                 const uri = this.resolvePredicate(predicate, own);
 
                 if (!uri) continue;
 
-                if (objectResource && this.isEmptyAttr(element, 'property')) {
+                if (objectIsResource && objectResource) {
                     this.add(target, uri, this.store.sym(objectResource));
                 }
                 else {
@@ -496,16 +576,32 @@ export class Extractor {
                 }
             }
 
-            // The element's own value has been consumed; children
-            // inherit its subject but contribute no further value.
-            own.object = objectResource || null;
-
             return own;
         }
 
-        own.object = objectResource || own.object;
-
         return own;
+    }
+
+    /**
+     * Is the object of this element's `property=` a resource rather
+     * than a literal?
+     *
+     * RDFa 1.1 lets `property=` name a literal or a resource. An
+     * explicit `content=` (or `datetime=`) always means a literal;
+     * otherwise `resource=` or `href=` supplies the object resource,
+     * as in the common `<link property="…" resource="…">` form.
+     * Without a resource attribute there is only text, so the object
+     * is a literal.
+     *
+     * @param {Element} element - The element carrying `property=`.
+     * @returns {boolean} True when the object is a resource.
+     */
+    propertyObjectIsResource (element) {
+        if (attr(element, 'content') !== null) return false;
+        if (attr(element, 'datetime') !== null) return false;
+
+        return attr(element, 'resource') !== null ||
+            attr(element, 'href') !== null;
     }
 
     /**
@@ -537,7 +633,6 @@ export class Extractor {
         // descendant's context; the walk refreshes them per element.
         const start = {
             subject: null,
-            object: null,
             prefixes: Object.assign({}, INITIAL_PREFIXES),
             language: attr(root, 'lang') ??
                 root.getAttribute('xml:lang') ?? null,

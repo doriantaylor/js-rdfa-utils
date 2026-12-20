@@ -18,22 +18,41 @@ const ELEMENT_NODE = 1;
 
 /**
  * Attributes that establish a subject on the element carrying them.
+ *
+ * `id` is deliberately not in this list: an `id` on the element being
+ * resolved is usually a DOM label target (`<label for="…">`), not a
+ * statement about a resource, and treating it as a subject silently
+ * hijacks every control in a form.
+ *
+ * `typeof` is likewise absent. `typeof=` *types* a subject rather than
+ * naming one: an element carrying only `typeof="foaf:Person"` is
+ * describing the document, which the walker already does, so it does
+ * not establish a distinct subject here.
  */
-const SUBJECT_ATTRIBUTES = ['about', 'typeof', 'resource', 'href', 'src', 'id'];
+const SUBJECT_ATTRIBUTES = ['about', 'resource', 'href', 'src'];
 
 /**
  * Resolve the subject an element's RDFa assertions belong to.
  *
- * Walks up from the element (inclusive) looking for the nearest
- * ancestor that establishes a subject, and resolves that against the
- * document base. An `id=` is treated as a fragment of the base URI,
- * which is how the README's `id=`-matches-URI-fragment principle
- * cashes out.
+ * Walks up from the element looking for the nearest ancestor that
+ * establishes a subject, and resolves that against the document base.
+ *
+ * Two passes, because the two kinds of evidence are not equally
+ * strong. An explicit `about`/`resource`/`href`/`src` anywhere in the
+ * ancestry beats an `id` anywhere in the ancestry; only when there is
+ * no explicit subject at all does an ancestor's `id` get read as a
+ * fragment of the document URI, which is how the README's
+ * `id=`-matches-URI-fragment principle cashes out. The element's own
+ * `id` never counts.
+ *
+ * The fallback is the document URI, never null: that is what RDFa 1.1
+ * says happens at the tree root, and an element without a subject is
+ * still an assertion about the page.
  *
  * @param {Element} element - The element to resolve a subject for.
  * @param {object} [options] - Resolution options.
  * @param {?string} [options.base] - An explicit base URI.
- * @returns {?string} The absolute subject URI, or null when none.
+ * @returns {string} The absolute subject URI.
  */
 export const subjectOf = function (element, options = {}) {
     if (!element || element.nodeType !== ELEMENT_NODE) {
@@ -44,11 +63,22 @@ export const subjectOf = function (element, options = {}) {
     const processor = new RDFaProcessor(graph(), { base });
     const prefixes = Object.assign({}, INITIAL_PREFIXES, collectPrefixes(element));
 
+    // First pass: an explicit subject, nearest first.
     for (let node = element; node && node.nodeType === ELEMENT_NODE;
         node = node.parentNode) {
         const subject = subjectOn(node, processor, prefixes, base);
 
         if (subject) return subject;
+    }
+
+    // Second pass: an ancestor's id, read as a document fragment. The
+    // element's own id is skipped, since it identifies the control
+    // rather than describing a resource.
+    for (let node = element.parentNode; node && node.nodeType === ELEMENT_NODE;
+        node = node.parentNode) {
+        const id = (node.getAttribute('id') || '').trim();
+
+        if (id) return base.replace(/#.*$/, '') + '#' + id;
     }
 
     // Nothing in the ancestry establishes a subject; fall back to the
@@ -67,27 +97,20 @@ export const subjectOf = function (element, options = {}) {
  */
 const subjectOn = function (element, processor, prefixes, base) {
     for (const name of SUBJECT_ATTRIBUTES) {
-        const value = element.getAttribute(name);
+        const raw = element.getAttribute(name);
 
-        if (value === null) continue;
+        if (raw === null) continue;
 
-        const trimmed = value.trim();
+        const value = raw.trim();
 
-        if (name === 'id') {
-            // An id is a fragment of the document URI.
-            if (!trimmed) continue;
-
-            return base.replace(/#.*$/, '') + '#' + trimmed;
-        }
-
-        if (!trimmed) {
+        if (!value) {
             // An empty about= is the document itself.
             if (name === 'about') return base.replace(/#.*$/, '');
 
             continue;
         }
 
-        return processor.parseSafeCURIEOrCURIEOrURI(trimmed, prefixes, base);
+        return processor.parseSafeCURIEOrCURIEOrURI(value, prefixes, base);
     }
 
     return null;
