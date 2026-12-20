@@ -407,11 +407,12 @@ export class Extractor {
 
         if (datetime !== null) return datetime;
 
-        // A form control's value is what the control holds, not its
-        // (empty) text content.
-        if (element.localName === 'input' ||
-            element.localName === 'select' ||
-            element.localName === 'textarea') {
+        // A form control's value is what the author marked up in its
+        // `value=` attribute — not its live `.value` property, since
+        // extraction reads a static document, and not its text
+        // content, which for a control is empty. `<textarea>` and
+        // `<select>` have no meaningful `value=` in markup at all.
+        if (element.localName === 'input') {
             const value = attr(element, 'value');
 
             if (value !== null) return value;
@@ -658,4 +659,3 @@ export const extract = function (root, options) {
     return new Extractor(root, options).run();
 };
 
-export default extract;
