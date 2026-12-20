@@ -123,4 +123,3 @@ export class RDfaElement extends ElementBase {
     }
 }
 
-export default RDfaElement;
