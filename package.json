@@ -33,7 +33,7 @@
         "serve": "serve -l 3722 .",
         "build": "esbuild src/index.js --bundle --format=esm --outfile=dist/rdfa-utils.js",
         "build:minify": "esbuild src/index.js --bundle --format=esm --minify --outfile=dist/rdfa-utils.min.js",
-        "test:unit": "node --test test/rdfa-utils.test.js",
+        "test:unit": "node --test test/rdfa-utils.test.js test/chain.test.js",
         "test": "pnpm build && playwright test && pnpm test:unit",
         "build:docs": "jsdoc -c jsdoc.json",
         "lint": "eslint src test",

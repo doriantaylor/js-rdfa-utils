@@ -16,6 +16,18 @@
  * document base, so fragment predicates resolve instead of vanishing.
  * That is a documented deviation from strict RDFa 1.1, in service of
  * the markup authors actually write.
+ *
+ * `inlist=` is read: members accumulate per (subject, predicate) and
+ * are written out as `rdf:first`/`rdf:rest` chains when the subject's
+ * scope ends, in document order. The algorithm follows rdflib's
+ * processor (`src/rdfaparser.js`, sequence steps 8, 9, 11, 12, and
+ * 14), which is also the oracle the browser tests diff against.
+ *
+ * Known gap: RDFa 1.1 lets `inlist=` hang off an element whose `rel=`
+ * has no object, contributing the *next* new subject to the list
+ * (incomplete triples). This walker does not implement incomplete
+ * triples, so such an element contributes nothing at all, rather than
+ * contributing something wrong.
  */
 
 import { Literal, RDFaProcessor, graph } from 'rdflib';
@@ -41,7 +53,11 @@ export const INITIAL_PREFIXES = Object.freeze({
 });
 
 const XSD = INITIAL_PREFIXES.xsd;
-const RDF_TYPE = INITIAL_PREFIXES.rdf + 'type';
+const RDF = INITIAL_PREFIXES.rdf;
+const RDF_TYPE = RDF + 'type';
+const RDF_FIRST = RDF + 'first';
+const RDF_REST = RDF + 'rest';
+const RDF_NIL = RDF + 'nil';
 
 /**
  * URL schemes that address resources without being CURIEs.
@@ -189,7 +205,64 @@ const isEmptyAttr = function (element, name) {
 };
 
 /**
- * The inherited RDFa context: subject, prefixes, language, vocabulary.
+ * Write an ordered list as an `rdf:first`/`rdf:rest` chain, and hang
+ * it off its subject.
+ *
+ * An empty list is `subject predicate rdf:nil` with no cells at all,
+ * which is what RDFa specifies and what rdflib's processor does. A
+ * non-empty list gets one fresh blank node per member: the cell's
+ * `rdf:first` is the member, its `rdf:rest` the next cell, and the
+ * last cell's `rdf:rest` is `rdf:nil`. The head blank node is the
+ * object of the subject's statement.
+ *
+ * Member order is the order given, which for extraction is document
+ * order.
+ *
+ * @param {object} store - The rdflib store to add the statements to.
+ * @param {?string} subject - The subject the list hangs off.
+ * @param {?string} predicate - The predicate naming the list.
+ * @param {Array<string|Literal>} members - The members: URI strings
+ *   for resources, `Literal` instances for literals.
+ * @returns {?object} The head term — the first cell's blank node, or
+ *   `rdf:nil` for an empty list — or null when the arguments cannot
+ *   support a list at all.
+ */
+export const materialiseList = function (store, subject, predicate, members) {
+    if (!store || !subject || !predicate) return null;
+
+    const s = store.sym(subject);
+    const p = store.sym(predicate);
+    const list = members || [];
+
+    if (list.length === 0) {
+        const nil = store.sym(RDF_NIL);
+
+        store.add(s, p, nil);
+
+        return nil;
+    }
+
+    const cells = list.map(function () { return store.bnode(); });
+    const first = store.sym(RDF_FIRST);
+    const rest = store.sym(RDF_REST);
+    const nil = store.sym(RDF_NIL);
+
+    for (let i = 0; i < cells.length; i++) {
+        const member = typeof list[i] === 'string' ?
+            store.sym(list[i]) : list[i];
+
+        store.add(cells[i], first, member);
+        store.add(cells[i], rest, i + 1 < cells.length ? cells[i + 1] : nil);
+    }
+
+    store.add(s, p, cells[0]);
+
+    return cells[0];
+};
+
+/**
+ * The inherited RDFa context: subject, prefixes, language, vocabulary,
+ * and the in-progress `inlist=` accumulation.
  *
  * Contexts are plain objects; a child derives its own rather than
  * mutating its parent's.
@@ -199,6 +272,14 @@ const isEmptyAttr = function (element, name) {
  * @property {object} prefixes - The active prefix map.
  * @property {?string} language - The active language tag.
  * @property {?string} vocab - The active default vocabulary.
+ * @property {object} lists - The active list mapping:
+ *   predicate URI → members in document order. Shared by reference
+ *   along the context chain, so every descendant contributing to the
+ *   same subject's list appends to the same array.
+ * @property {?string} listSubject - The subject the list mapping
+ *   belongs to.
+ * @property {boolean} ownsLists - Whether this context created the
+ *   mapping. Only the owner writes the chain out, when its scope ends.
  */
 
 /**
@@ -351,7 +432,19 @@ export class Extractor {
                 attr(element, 'vocab');
         }
 
-        return { subject: ctx.subject, prefixes, language, vocab };
+        // The list mapping is carried by reference: every descendant
+        // accumulating against the same subject appends to the same
+        // arrays. `ownsLists` is deliberately not inherited — only the
+        // context that created a mapping writes its chain out, when
+        // that context's scope ends.
+        return {
+            subject: ctx.subject,
+            prefixes,
+            language,
+            vocab,
+            lists: ctx.lists,
+            listSubject: ctx.listSubject
+        };
     }
 
     /**
@@ -495,6 +588,47 @@ export class Extractor {
     }
 
     /**
+     * Record the member an `inlist=` element contributes to a list.
+     *
+     * The mapping is keyed by predicate and shared by reference with
+     * every descendant that inherits the same subject, so members land
+     * in document order. It is replaced wholesale when an element
+     * establishes a new subject, which is what makes separate lists
+     * live on separate subjects.
+     *
+     * @param {Context} ctx - The context the element established.
+     * @param {string} predicate - The resolved predicate URI.
+     * @param {string|Literal} member - The member: a URI string for a
+     *   resource, a `Literal` for a literal.
+     */
+    pushMember (ctx, predicate, member) {
+        const lists = ctx.lists || (ctx.lists = {});
+
+        if (!lists[predicate]) lists[predicate] = [];
+
+        lists[predicate].push(member);
+    }
+
+    /**
+     * Write out the lists a context owns, now that its scope has ended.
+     *
+     * Only the context that created a mapping writes it out; a context
+     * that merely inherited one leaves it to the owner, which is what
+     * keeps one subject's members in a single chain.
+     *
+     * @param {Context} ctx - The context whose scope has just ended.
+     */
+    flushLists (ctx) {
+        if (!ctx || !ctx.ownsLists || !ctx.lists) return;
+
+        for (const [predicate, members] of Object.entries(ctx.lists)) {
+            materialiseList(
+                this.store, ctx.listSubject, predicate, members
+            );
+        }
+    }
+
+    /**
      * Record the triples contributed by one element, and return the
      * context its children inherit.
      *
@@ -508,10 +642,26 @@ export class Extractor {
 
         own.subject = subject;
 
+        // A subject this element establishes is a new list scope: it
+        // accumulates its members and writes its chains out when the
+        // subtree is done. A subject merely inherited keeps the
+        // ancestor's mapping, by reference, so everything contributing
+        // to that subject shares one list in document order.
+        if (subject !== ctx.subject) {
+            own.lists = {};
+            own.listSubject = subject;
+            own.ownsLists = true;
+        }
+
         const property = attr(element, 'property');
         const rel = attr(element, 'rel');
         const rev = attr(element, 'rev');
         const typeOf = attr(element, 'typeof');
+
+        // `inlist` is tested for presence, not value: RDFa defines it
+        // as an empty attribute, and any other value is still an
+        // instruction to accumulate rather than assert.
+        const inlist = element.getAttribute('inlist') !== null;
 
         // `typeof=` types the about/resource URI, or, absent one, a
         // fresh subject that descendants inherit.
@@ -544,13 +694,16 @@ export class Extractor {
             for (const predicate of rel.split(/\s+/)) {
                 const uri = this.resolvePredicate(predicate, own);
 
-                if (uri && objectResource) {
-                    this.add(typed || subject, uri,
-                        this.store.sym(objectResource));
-                }
+                if (!uri || !objectResource) continue;
+
+                if (inlist) this.pushMember(own, uri, objectResource);
+                else this.add(typed || subject, uri,
+                    this.store.sym(objectResource));
             }
         }
 
+        // `inlist=` has no meaning for `rev=` in RDFa: a reverse
+        // assertion has no ordered object to collect.
         if (rev !== null && objectResource) {
             for (const predicate of rev.split(/\s+/)) {
                 const uri = this.resolvePredicate(predicate, own);
@@ -570,14 +723,17 @@ export class Extractor {
                 if (!uri) continue;
 
                 if (objectIsResource && objectResource) {
-                    this.add(target, uri, this.store.sym(objectResource));
+                    if (inlist) this.pushMember(own, uri, objectResource);
+                    else this.add(target, uri,
+                        this.store.sym(objectResource));
                 }
                 else {
-                    this.add(target, uri, this.literalFor(element, own));
+                    const literal = this.literalFor(element, own);
+
+                    if (inlist) this.pushMember(own, uri, literal);
+                    else this.add(target, uri, literal);
                 }
             }
-
-            return own;
         }
 
         return own;
@@ -617,6 +773,12 @@ export class Extractor {
         const child = this.element(node, ctx);
 
         for (const el of node.children) this.walk(el, child);
+
+        // The subtree is done, so a list scope this element opened is
+        // closed: its members can be written out now that every
+        // descendant has contributed. A context that merely inherited
+        // a mapping does nothing here, leaving the chain to its owner.
+        this.flushLists(child);
     }
 
     /**
@@ -632,12 +794,16 @@ export class Extractor {
 
         // Language and vocabulary at the document root seed every
         // descendant's context; the walk refreshes them per element.
+        // The root element itself opens the first list scope, since it
+        // always establishes the document subject.
         const start = {
             subject: null,
             prefixes: Object.assign({}, INITIAL_PREFIXES),
             language: attr(root, 'lang') ??
                 root.getAttribute('xml:lang') ?? null,
-            vocab: null
+            vocab: null,
+            lists: {},
+            listSubject: this.base
         };
 
         this.walk(root, start);

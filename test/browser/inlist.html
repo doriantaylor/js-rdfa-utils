@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>rdfa-utils inlist fixture</title>
+</head>
+<body>
+<!--
+    `inlist=` cases.
+
+    Two constraints shape the markup, both because rdflib's processor
+    is the oracle and has its own defects (documented for the package
+    as a whole):
+
+    - Predicates are prefixed CURIEs, never fragments. The oracle
+      silently drops fragment predicates.
+    - `xsd:` is declared wherever `datatype=` is used. The oracle
+      starts from an empty initial context and mints a literal
+      datatype node from the *unresolved* CURIE string, which this
+      walker deliberately repairs; declaring the prefix keeps the two
+      comparable.
+
+    Each fixture establishes its own subject with `about=`, so
+    pointing extract() at it isolates the case.
+-->
+<div id="one-list" about="#one" prefix="ex: http://example.com/">
+  <span rel="ex:member" resource="#a" inlist=""></span>
+  <span rel="ex:member" resource="#b" inlist=""></span>
+  <span rel="ex:member" resource="#c" inlist=""></span>
+</div>
+
+<div id="two-lists" about="#two" prefix="ex: http://example.com/">
+  <span rel="ex:member" resource="#a" inlist=""></span>
+  <span rel="ex:other" resource="#x" inlist=""></span>
+  <span rel="ex:member" resource="#b" inlist=""></span>
+  <span rel="ex:other" resource="#y" inlist=""></span>
+</div>
+
+<div id="literals" about="#three"
+     prefix="ex: http://example.com/ xsd: http://www.w3.org/2001/XMLSchema#">
+  <span property="ex:count" inlist="" datatype="xsd:integer">10</span>
+  <span property="ex:count" inlist="" datatype="xsd:integer">20</span>
+  <span property="ex:count" inlist="" datatype="xsd:integer">30</span>
+</div>
+
+<div id="resource-members" about="#five" prefix="ex: http://example.com/">
+  <span rel="ex:member" resource="#a" inlist=""></span>
+  <a rel="ex:member" href="#b" inlist="">b</a>
+</div>
+
+<div id="property-resource" about="#six" prefix="ex: http://example.com/">
+  <span property="ex:link" resource="#r1" inlist=""></span>
+  <span property="ex:link" resource="#r2" inlist=""></span>
+</div>
+
+<div id="fan-out" about="#seven"
+     prefix="ex: http://example.com/ xsd: http://www.w3.org/2001/XMLSchema#">
+  <span property="ex:left ex:right" inlist="" datatype="xsd:integer">7</span>
+  <span property="ex:left ex:right" inlist="" datatype="xsd:integer">8</span>
+</div>
+
+<div id="nested" about="#eight" prefix="ex: http://example.com/">
+  <div about="#inner">
+    <span rel="ex:member" resource="#p" inlist=""></span>
+    <span rel="ex:member" resource="#q" inlist=""></span>
+  </div>
+  <span rel="ex:member" resource="#outer" inlist=""></span>
+</div>
+
+<!--
+    Divergences: these are asserted against this walker alone, each
+    with its reason stated in the test.
+
+    Language-tagged members. The oracle drops `lang=` altogether, for
+    ordinary `property=` as much as for lists, so it is not an oracle
+    for the language tag.
+-->
+<div id="language" about="#four" prefix="ex: http://example.com/">
+  <span property="ex:label" inlist="" lang="en">one</span>
+  <span property="ex:label" inlist="" lang="fr">deux</span>
+</div>
+
+<!--
+    A member contributed by an incomplete triple: `rel=` with
+    `inlist=` and no object of its own, where the child establishes
+    the subject that becomes a member. RDFa 1.1 has this, the oracle
+    implements it, and this walker does not — incomplete triples are
+    still unimplemented. The case pins the gap rather than papering
+    over it.
+-->
+<div id="chain-subjects" about="#nine" prefix="ex: http://example.com/">
+  <span rel="ex:member" inlist="">
+    <span about="#n1" typeof="ex:Thing"><span property="ex:name">N1</span></span>
+  </span>
+  <span rel="ex:member" inlist="">
+    <span about="#n2" typeof="ex:Thing"><span property="ex:name">N2</span></span>
+  </span>
+</div>
+
+<!--
+    The empty list: a predicate with an `inlist=` element that
+    contributes no member. RDFa 1.1 says `subject predicate rdf:nil`,
+    and the oracle does exactly that.
+-->
+<div id="empty" about="#ten" prefix="ex: http://example.com/">
+  <span rel="ex:nothing" inlist=""></span>
+</div>
+
+<!--
+    A fragment predicate, which resolves against the document base
+    here and vanishes in the oracle.
+-->
+<div id="fragment" about="#eleven">
+  <span property="#frag" inlist="" datatype="xsd:integer">5</span>
+  <span property="#frag" inlist="" datatype="xsd:integer">6</span>
+</div>
+
+<script src="/node_modules/rdflib/dist/rdflib.min.js"></script>
+<script type="module" src="/test/browser/inlist-fixture.js"></script>
+</body>
+</html>
