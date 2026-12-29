@@ -14,6 +14,7 @@ export const EXPECTED_EXPORTS = [
     'UnresolvedTermError',
     'assertionAttribute',
     'baseOf',
+    'collectPrefixes',
     'deriveDateTimeType',
     'extract',
     'hasProperty',

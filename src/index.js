@@ -10,7 +10,8 @@
 export { extract, Extractor, INITIAL_PREFIXES, isRoot, baseOf,
     deriveDateTimeType, materialiseList } from './walker.js';
 
-export { subjectOf, assertionAttribute, hasProperty } from './subject.js';
+export { subjectOf, assertionAttribute, hasProperty, collectPrefixes }
+    from './subject.js';
 
 export { RDfaElement } from './element.js';
 
