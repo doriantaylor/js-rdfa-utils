@@ -59,16 +59,41 @@ Two deliberate consequences, both documented in the source:
 
 Extraction is otherwise conservative: `about`, `property`, `rel`,
 `rev`, `typeof`, `datatype`, `content`, `resource`, `href`, `src`,
-`datetime`, `vocab`, `prefix`, `xmlns:`, and `lang` are read, with the
-literal-value precedence RDFa specifies (`content=`, then `datetime=`,
-then text — and for form controls, their `value=`).
+`datetime`, `vocab`, `prefix`, `xmlns:`, `lang`, and `inlist` are
+read, with the literal-value precedence RDFa specifies (`content=`,
+then `datetime=`, then text — and for form controls, their `value=`).
+
+### `inlist=` and ordered collections
+
+An element carrying `inlist=` contributes its object to a list rather
+than asserting it, and the list is written out as an
+`rdf:first`/`rdf:rest` chain when its subject's scope ends:
+
+```html
+<div about="#recipe">
+  <span rel="ex:step" resource="#chop" inlist=""></span>
+  <span rel="ex:step" resource="#fry" inlist=""></span>
+</div>
+```
+
+yields `<page#recipe> <ex:step> _:l1`, `_:l1 rdf:first <page#chop>`,
+`_:l1 rdf:rest _:l2`, `_:l2 rdf:first <page#fry>`, `_:l2 rdf:rest
+rdf:nil`. Members are in document order. The accumulator is shared by
+every descendant contributing to the same subject, and replaced when
+an element establishes a new subject, so separate subjects keep
+separate lists. `property=` members may be literals; `rel=` members
+must be resources, supplied by `resource=` or `href=`.
+`materialiseList()` is exported for callers that need the same chain
+shape from members they assembled themselves.
 
 Not implemented, and deliberately out of scope for this milestone:
-`inlist` (ordered collections), `rel=`/`rev=` without an object (the
-incomplete-triple chaining RDFa uses for lists), and `@vocab`-scoped
-term lookup. The walker reads the subset the author's markup uses, not
-all of RDFa 1.1; see `TODO.org` for the escape hatch if full
-conformance is ever needed.
+`rel=`/`rev=` without an object (the incomplete-triple chaining RDFa
+uses to complete lists, in which a child element supplies the member),
+and `@vocab`-scoped term lookup. `inlist=` on such an element
+contributes nothing at all, rather than contributing something wrong.
+The walker reads the subset the author's markup uses, not all of RDFa
+1.1; see `TODO.org` for the escape hatch if full conformance is ever
+needed.
 
 ## Custom elements
 
