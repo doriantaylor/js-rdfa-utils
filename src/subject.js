@@ -119,10 +119,15 @@ const subjectOn = function (element, processor, prefixes, base) {
 /**
  * Gather the prefix declarations in scope for an element.
  *
+ * `prefix=` on any ancestor, and the older `xmlns:` form, innermost
+ * last so the nearest declaration wins. Exported because a consumer
+ * that emits CURIEs — a form builder deciding how to render a term —
+ * has to resolve them the same way extraction does.
+ *
  * @param {Element} element - The element to gather from.
- * @returns {object} A prefix map, innermost last.
+ * @returns {object} A prefix map.
  */
-const collectPrefixes = function (element) {
+export const collectPrefixes = function (element) {
     const chain = [];
 
     for (let node = element; node && node.nodeType === ELEMENT_NODE;
