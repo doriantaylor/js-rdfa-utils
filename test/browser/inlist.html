@@ -68,6 +68,41 @@
 </div>
 
 <!--
+    Subject chaining. A `rel=` with a resource object passes that object
+    to its children, so the nested `inlist=` belongs to a list of `#a`,
+    not to `#s`'s list. The oracle agrees.
+-->
+<div id="chaining" about="#s" prefix="ex: http://example.com/"
+     rel="ex:member" resource="#a" inlist="">
+  <span rel="ex:member" resource="#c" inlist=""></span>
+</div>
+
+<!--
+    `typeof=` with no URI of its own. RDFa 1.1 mints a fresh subject,
+    and the nested list belongs to that subject — not to `#outer`, which
+    the element only names as an ancestor. Compared structurally, since
+    the two processors mint different blank node labels.
+-->
+<div id="typed" prefix="ex: http://example.com/">
+  <div about="#outer">
+    <div typeof="ex:Thing">
+      <span rel="ex:member" resource="#m1" inlist=""></span>
+      <span rel="ex:member" resource="#m2" inlist=""></span>
+    </div>
+  </div>
+</div>
+
+<!--
+    `property=` with `href=` but no `rel=`. The object is a resource,
+    which the oracle agrees about; before the fix this contributed the
+    literal text of the `href=` instead.
+-->
+<div id="property-href" about="#s13" prefix="ex: http://example.com/">
+  <span property="ex:link" href="#r1" inlist="">r1</span>
+  <span property="ex:link" resource="#r2" inlist=""></span>
+</div>
+
+<!--
     Divergences: these are asserted against this walker alone, each
     with its reason stated in the test.
 

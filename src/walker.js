@@ -19,15 +19,30 @@
  *
  * `inlist=` is read: members accumulate per (subject, predicate) and
  * are written out as `rdf:first`/`rdf:rest` chains when the subject's
- * scope ends, in document order. The algorithm follows rdflib's
- * processor (`src/rdfaparser.js`, sequence steps 8, 9, 11, 12, and
- * 14), which is also the oracle the browser tests diff against.
+ * scope ends, in document order. For the list algorithm itself this
+ * follows rdflib's processor (`src/rdfaparser.js`, sequence steps 8,
+ * 9, 11, 12, and 14), which is also the oracle the browser tests diff
+ * against. The subject *chaining* those steps depend on is this
+ * walker's own, and is simpler: a `rel=` with a resource object passes
+ * that object to its children, and a `typeof=` with no URI of its own
+ * mints a blank node. Everything else this walker does not implement
+ * (incomplete triples, `@vocab` term lookup) is missing rather than
+ * approximated, and each gap is named below.
  *
- * Known gap: RDFa 1.1 lets `inlist=` hang off an element whose `rel=`
- * has no object, contributing the *next* new subject to the list
- * (incomplete triples). This walker does not implement incomplete
- * triples, so such an element contributes nothing at all, rather than
- * contributing something wrong.
+ * Known gaps, all deliberate:
+ *
+ *   - `rel=` with no object, i.e. incomplete triples. RDFa 1.1 lets
+ *     such an element with `inlist=` contribute the *next* new subject
+ *     to the list; here it contributes nothing at all, rather than
+ *     contributing something wrong.
+ *   - An empty list is never emitted, because the declaration *is* the
+ *     member element: with no member there is no predicate to learn.
+ *     RDFa 1.1 (and rdflib) write `subject predicate rdf:nil` for a
+ *     predicate with no members.
+ *   - `@vocab`-scoped term lookup.
+ *
+ * The browser suite (`test/inlist.browser.test.js`) asserts the first
+ * two against this walker alone, with the reason stated at each.
  */
 
 import { Literal, RDFaProcessor, graph } from 'rdflib';
@@ -230,7 +245,10 @@ const isEmptyAttr = function (element, name) {
 export const materialiseList = function (store, subject, predicate, members) {
     if (!store || !subject || !predicate) return null;
 
-    const s = store.sym(subject);
+    // A blank node subject is spelled `_:label`; `sym()` would make a
+    // named node of it, which no statement in the store matches.
+    const s = subject.startsWith('_:') ?
+        store.bnode(subject.substring(2)) : store.sym(subject);
     const p = store.sym(predicate);
     const list = members || [];
 
@@ -258,6 +276,30 @@ export const materialiseList = function (store, subject, predicate, members) {
     store.add(s, p, cells[0]);
 
     return cells[0];
+};
+
+/**
+ * The subject an element's children inherit.
+ *
+ * RDFa passes the *object* of a `rel=` triple down as the child
+ * subject, which is the "complete triple" chaining that makes
+ *
+ *   <div rel="ex:m" resource="#a"><span rel="ex:n" resource="#b">
+ *
+ * assert about `#a`. Without it a nested `inlist=` member lands on the
+ * ancestor's list rather than the nested subject's, which is a wrong
+ * answer rather than a missing one.
+ *
+ * Only a resource object chains. A `rel=` with no object is an
+ * incomplete triple, which this walker does not implement, and such an
+ * element passes its own subject straight through.
+ *
+ * @param {?string} subject - The element's own subject.
+ * @param {?string} objectResource - The object it asserted, if any.
+ * @returns {?string} The subject a child should start from.
+ */
+const childSubjectOf = function (subject, objectResource) {
+    return objectResource || subject;
 };
 
 /**
@@ -478,7 +520,11 @@ export class Extractor {
     add (subject, predicate, object) {
         if (!subject || !predicate) return;
 
-        const s = this.store.sym(subject);
+        // A subject may be a blank node, spelled `_:label` — that is
+        // what this walker mints for a `typeof=` with no URI. `sym()`
+        // would make a named node of it, with a colon in the IRI.
+        const s = subject.startsWith('_:') ?
+            this.store.bnode(subject.substring(2)) : this.store.sym(subject);
         const p = this.store.sym(predicate);
 
         this.store.add(s, p, object);
@@ -579,6 +625,15 @@ export class Extractor {
             }
         }
 
+        // `typeof=` with no URI of its own types a *fresh* subject,
+        // which descendants then inherit. RDFa 1.1 mints a blank node
+        // here; without it the type lands on whatever subject the
+        // ancestry established, so `<div about="#a"><div
+        // typeof="ex:T">` would type `#a` — a statement about a
+        // resource the author never mentioned. Reaching this line means
+        // about=/resource=/href=/src= were all absent.
+        if (attr(element, 'typeof') !== null) return this.blankSubject();
+
         // Nothing local establishes a subject, so it is whatever the
         // ancestry did. At the tree root that is the document itself,
         // which is what RDFa 1.1 says: without this, an unwrapped
@@ -642,12 +697,18 @@ export class Extractor {
 
         own.subject = subject;
 
-        // A subject this element establishes is a new list scope: it
-        // accumulates its members and writes its chains out when the
-        // subtree is done. A subject merely inherited keeps the
-        // ancestor's mapping, by reference, so everything contributing
-        // to that subject shares one list in document order.
-        if (subject !== ctx.subject) {
+        // A list scope is defined by the subject its members belong to,
+        // so the test is against the *mapping's* subject rather than
+        // against the parent's. They differ whenever an element chains
+        // — a `rel=`+`resource=` passes the object down, a `typeof=`
+        // mints a blank node — and in those cases the inherited mapping
+        // belongs to the wrong subject and must not be reused.
+        //
+        // Inheriting the mapping by reference is what makes one
+        // subject's members accumulate in document order however deeply
+        // they nest; only the context that opened a scope writes it
+        // out, when that scope ends.
+        if (subject !== ctx.listSubject) {
             own.lists = {};
             own.listSubject = subject;
             own.ownsLists = true;
@@ -675,11 +736,22 @@ export class Extractor {
         let objectResource = null;
         const resource = attr(element, 'resource');
 
+        // `resource=` names the object regardless of `property=` or
+        // `rel=`. `href=`/`src=` name it only when the element asserts
+        // a resource — a `rel=` triple, or a `property=` whose object
+        // `propertyObjectIsResource` says is a resource. The two
+        // functions have to agree: when they did not, a `property=`
+        // with `href=` contributed a literal built from the `href=`
+        // text instead of the resource it named.
         if (resource !== null) {
             objectResource = this.resolveResource(resource, own);
         }
-        else if (attr(element, 'href') !== null && rel !== null) {
-            objectResource = this.resolveResource(attr(element, 'href'), own);
+        else if (rel !== null || (property !== null &&
+            this.propertyObjectIsResource(element))) {
+
+            const target = attr(element, 'href') ?? attr(element, 'src');
+
+            if (target !== null) objectResource = this.resolveResource(target, own);
         }
 
         if (typed) {
@@ -736,7 +808,29 @@ export class Extractor {
             }
         }
 
+        // A `rel=` with a resource object chains: the children assert
+        // about that object, not about this element's subject. Without
+        // this a nested `inlist=` attribute contributes to the
+        // ancestor's list, which is a wrong answer rather than a
+        // missing one.
+        if (rel !== null && objectResource) {
+            own.subject = childSubjectOf(subject, objectResource);
+        }
+
         return own;
+    }
+
+    /**
+     * A fresh blank-node subject, for a `typeof=` with no URI.
+     *
+     * Blank node terms are not strings, so they are kept as
+     * `_:label` — the spelling the rest of this package uses, and the
+     * one rdflib's `sym()` turns back into a blank node.
+     *
+     * @returns {string} A blank-node label.
+     */
+    blankSubject () {
+        return '_:' + this.store.bnode().value;
     }
 
     /**

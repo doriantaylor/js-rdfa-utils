@@ -137,7 +137,14 @@ export const listsOf = function (store) {
         if (cells.has(st.subject.value)) continue;
         if (!isListHead(cells, st.object)) continue;
 
-        out[st.subject.value + ' ' + st.predicate.value] =
+        // A blank node subject is rendered as `_:`, like a blank node
+        // member: the labels differ between processors by construction,
+        // so comparing them literally would fail every `typeof=` case
+        // for no reason that matters.
+        const subject = st.subject.termType === 'BlankNode' ?
+            '_:' : st.subject.value;
+
+        out[subject + ' ' + st.predicate.value] =
             renderChain(store, st.object);
     }
 
