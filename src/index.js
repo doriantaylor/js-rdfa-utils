@@ -8,7 +8,7 @@
  */
 
 export { extract, Extractor, INITIAL_PREFIXES, isRoot, baseOf,
-    deriveDateTimeType } from './walker.js';
+    deriveDateTimeType, materialiseList } from './walker.js';
 
 export { subjectOf, assertionAttribute, hasProperty } from './subject.js';
 

@@ -18,6 +18,7 @@ export const EXPECTED_EXPORTS = [
     'extract',
     'hasProperty',
     'isRoot',
+    'materialiseList',
     'subjectOf'
 ];
 
