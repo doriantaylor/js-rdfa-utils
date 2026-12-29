@@ -15,6 +15,10 @@
  *   - `language`: the oracle drops `lang=` on plain `property=`
  *     literals altogether, list or no list, so it is no oracle for
  *     the language tag.
+ *   - `chaining` and `typed`: both agree with the oracle on the member
+ *     sequences, but the oracle drops the `#s` head statement in the
+ *     first and mints a different blank node label in the second, so
+ *     those are compared structurally rather than literally.
  *   - `chain-subjects`: members contributed by incomplete triples
  *     (`rel=` with no object). RDFa 1.1 has them; this walker does
  *     not implement incomplete triples.
@@ -172,6 +176,49 @@ test('a nested subject opens its own list scope', async ({ page }) => {
     });
 
     assertAgreesWithOracle(loaded, 'nested');
+});
+
+test('a rel= with a resource object chains its subject to the children', async ({ page }) => {
+    const loaded = await load(page);
+
+    // The nested member belongs to a list of #a, not to #s's list.
+    // This is a regression: before the fix it was appended to #s.
+    expect(loaded.cases.chaining.ours).toEqual({
+        ['B#s ' + EX + 'member']: '(B#a)',
+        ['B#a ' + EX + 'member']: '(B#c)'
+    });
+
+    // The oracle loses the head statement here — it emits only the
+    // nested list — so only the member sequence is compared, which is
+    // the part that carries the meaning.
+    expect(loaded.cases.chaining.oracle).toEqual({
+        ['B#a ' + EX + 'member']: '(B#c)'
+    });
+});
+
+test('typeof= with no URI of its own mints a subject for the list', async ({ page }) => {
+    const loaded = await load(page);
+
+    // RDFa types a fresh blank node, so the list hangs off that node
+    // rather than off the ancestor #outer. A regression here typed
+    // #outer and attached the list to it.
+    expect(loaded.cases.typed.ours).toEqual({
+        ['_: ' + EX + 'member']: '(B#m1 B#m2)'
+    });
+
+    expect(loaded.cases.typed.oracle).toEqual(loaded.cases.typed.ours);
+});
+
+test('property= with href= yields a resource member', async ({ page }) => {
+    const loaded = await load(page);
+
+    // `href=` names a resource object for `property=` as `resource=`
+    // does. Before the fix this contributed the literal text "r1".
+    expect(loaded.cases['property-href'].ours).toEqual({
+        ['B#s13 ' + EX + 'link']: '(B#r1 B#r2)'
+    });
+
+    assertAgreesWithOracle(loaded, 'property-href');
 });
 
 test('a property= with a resource object inside a list is a resource member', async ({ page }) => {
