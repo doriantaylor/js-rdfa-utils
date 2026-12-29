@@ -78,11 +78,26 @@ than asserting it, and the list is written out as an
 
 yields `<page#recipe> <ex:step> _:l1`, `_:l1 rdf:first <page#chop>`,
 `_:l1 rdf:rest _:l2`, `_:l2 rdf:first <page#fry>`, `_:l2 rdf:rest
-rdf:nil`. Members are in document order. The accumulator is shared by
-every descendant contributing to the same subject, and replaced when
-an element establishes a new subject, so separate subjects keep
-separate lists. `property=` members may be literals; `rel=` members
-must be resources, supplied by `resource=` or `href=`.
+rdf:nil`. Members are in document order.
+
+A list belongs to the subject its members belong to, so the accumulator
+is shared by every descendant contributing to that subject and replaced
+when the subject changes. Two things change it, and both are the
+subject chaining RDFa describes: a `rel=` with a resource object passes
+that object to its children, and a `typeof=` with no URI of its own
+types a fresh blank node. So
+
+```html
+<div about="#recipe" rel="ex:step" resource="#s1" inlist="">
+  <span rel="ex:part" resource="#p1" inlist=""></span>
+</div>
+```
+
+puts `#s1` in `#recipe`'s list and `#p1` in `#s1`'s, not both in
+`#recipe`'s.
+
+`property=` members may be literals or resources — `resource=` and
+`href=` both name a resource object. `rel=` members must be resources.
 `materialiseList()` is exported for callers that need the same chain
 shape from members they assembled themselves.
 
